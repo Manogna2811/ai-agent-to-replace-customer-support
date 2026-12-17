@@ -20,7 +20,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from groq import Groq
 
-from tools import (TOOL_SCHEMAS, cancel_order, check_refund_eligibility, claim_warranty,
+from tools import (TOOL_SCHEMAS, lookup_order, cancel_order, check_refund_eligibility, claim_warranty,
                    close_ticket, create_ticket, escalate_to_human, get_customer_email, get_ticket,
                    issue_refund, run_tool)
 
