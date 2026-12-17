@@ -156,11 +156,9 @@ def main():
             "INSERT INTO customers (customer_id, name, email, city, tier, joined) " 
             #column names in the customers table
             "VALUES (:customer_id, :name, :email, :city, :tier, :joined)", customers)
-         #values are unpacked from the customers list of dictionaries
+             #values are unpaked from the customers list of dictionaries
         #conn.executemany() is a method that allows us to execute the same SQL statement
-        # multiple times with different parameter values.
-        #  It takes two arguments: the SQL statement 
-        # and a dictionary or list of dictionaries containing the parameter values.
+        # multiple times with different parameter values. It takes two arguments: the SQL statement and a
         conn.executemany(
             "INSERT INTO orders (order_id, customer_id, total, order_date, status, delivered_date, "
             "tracking, payment_method, payment_status) "

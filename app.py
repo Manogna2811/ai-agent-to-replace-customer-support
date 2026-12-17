@@ -44,7 +44,7 @@ def handle_ticket(ticket_id):
 for m in st.session_state.shown:
     with st.chat_message(m["role"]):
         st.markdown(m["content"].replace("$", "\\$"))
-
+#tihs jsut displays the content on frontend chat screen
 if text := st.chat_input("Ticket ID or message"):
     text = text.strip()
     if text == "0":
@@ -53,8 +53,8 @@ if text := st.chat_input("Ticket ID or message"):
     st.session_state.shown.append({"role": "user", "content": text})
     with st.spinner("Working..."):
         try:
-            if re.fullmatch(r"T\d+", text, re.I):
-                reply = handle_ticket(text.upper())
+            if re.fullmatch(r"T\d+", text, re.I): #re.I is used to ignore case
+                reply = handle_ticket(text.upper()) #converting if t is there in text we convert it to T
             else:
                 reply = st.session_state.session.send(text)
         except Exception as e:  # e.g. missing API key

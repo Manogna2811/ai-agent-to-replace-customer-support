@@ -102,6 +102,13 @@ CREATE TABLE IF NOT EXISTS escalations (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS feedback (
+    order_id   TEXT NOT NULL REFERENCES orders(order_id),
+    rating     INTEGER NOT NULL,
+    feedback   TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_order   ON tickets(order_id);
 """

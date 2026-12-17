@@ -366,6 +366,38 @@ def claim_warranty(order_id, email, product_id=None, ticket_id=None, as_of=None)
                        "the amount is credited after the call."}
 
 
+def add_feedback(order_id, rating, feedback="", ticket_id=None):
+    """Save feedback for an order, unless it is still shipped or processing."""
+    if  not order_id.strip():
+        return {"error": "An order ID is required."}
+    if  isinstance(rating, int) and not 1 <= rating <= 5:
+        return {"error": "Rating must be a whole number from 1 to 5."}
+    if feedback is not None and not isinstance(feedback, str):
+        return {"error": "Feedback must be text."}
+
+    with transaction() as conn:
+        order = conn.execute(
+            "SELECT o.order_id, o.status  FROM orders o WHERE o.order_id = ?",
+            (order_id.strip().upper(),)).fetchone()
+        if order is None:
+            return {"error": f"Order {order_id} not found."}
+        if order["status"] in ("shipped", "processing"):
+            return {"error": f"Feedback cannot be submitted for an order that is {order['status']}.",
+                    "status": order["status"]}
+        if ticket_id and conn.execute(
+                "SELECT 1 FROM tickets WHERE ticket_id = ?", (ticket_id,)).fetchone() is None:
+            return {"error": f"Ticket {ticket_id} not found."}
+
+        conn.execute("INSERT INTO feedback (order_id, rating, feedback, created_at) "
+                     "VALUES (?, ?, ?, ?)",
+                     (order["order_id"], rating, feedback or None, _now()))
+        if ticket_id:
+            _link_ticket(conn, ticket_id, dict(order))
+            _close_ticket(conn, ticket_id, resolution=f"Feedback submitted for order {order['order_id']}")
+    return {"success": True, "order_id": order["order_id"], "status": order["status"],
+            "rating": rating, "ticket_id": ticket_id}
+
+
 def escalate_to_human(summary, reason, priority="medium", ticket_id=None):
     with transaction() as conn:
         handoff = _add_escalation(conn, summary, reason, priority, ticket_id)
@@ -383,8 +415,9 @@ def resolve_ticket(resolution, ticket_id=None):
 # ticket_id and as_of are NOT in these schemas: run_tool fills them in so the model can't get them wrong.
 TOOLS = {f.__name__: f for f in [lookup_order, list_customer_orders, search_policy, check_refund_eligibility,
                                  issue_refund, cancel_order, check_warranty, claim_warranty,
-                                 escalate_to_human, resolve_ticket]}
-TICKET_TOOLS = {"issue_refund", "cancel_order", "claim_warranty", "escalate_to_human", "resolve_ticket"}
+                                 escalate_to_human, resolve_ticket, add_feedback]}
+TICKET_TOOLS = {"issue_refund", "cancel_order", "claim_warranty", "escalate_to_human",
+                "resolve_ticket", "add_feedback"}
 HIDDEN_ARGS = {"ticket_id", "as_of"}
 
 _EMAIL = {"type": "string", "description": "Customer's email address, used to verify identity"}
@@ -421,6 +454,13 @@ TOOL_SCHEMAS = [
     {"name": "resolve_ticket", "description": "Close this conversation's ticket once the customer's issue is fully answered without a refund, cancellation or warranty claim. Not for escalated cases.",
      "input_schema": {"type": "object", "properties": {"resolution": {"type": "string", "description": "One-line summary of how it was resolved"}},
                       "required": ["resolution"]}},
+    {
+"name": "add_feedback", "description": "Save feedback for an order, unless it is still shipped or processing. A rating from 1 to 5 is required.",
+     "input_schema": {"type": "object", "properties": {"order_id": _ORDER,
+                      "rating": {"type": "integer", "minimum": 1, "maximum": 5},
+                      "feedback": {"type": "string", "description": "Optional text feedback"}},
+                      "required": ["order_id", "rating"]}
+    }
 ]
 
 

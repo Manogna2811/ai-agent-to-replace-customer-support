@@ -10,7 +10,8 @@ Usage:
     python agent.py --ticket T00042 # auto-process one ticket from the data
 Override the model:  SHOPASSIST_MODEL=openai/gpt-oss-20b python agent.py
 """
-import argparse
+import argparse # This module helps us parse the arguments passedd via command-line when we run the script.
+
 import json
 import os
 from datetime import date
@@ -21,13 +22,14 @@ from groq import Groq
 
 from tools import (TOOL_SCHEMAS, cancel_order, check_refund_eligibility, claim_warranty,
                    close_ticket, create_ticket, escalate_to_human, get_customer_email, get_ticket,
-                   issue_refund, lookup_order, run_tool)
+                   issue_refund, run_tool)
 
 load_dotenv(Path(__file__).with_name(".env"))
-MODEL = os.getenv("SHOPASSIST_MODEL", "openai/gpt-oss-120b")
-MAX_STEPS = 8
+MODEL ="openai/gpt-oss-120b"
+MAX_STEPS = 8 #the agent loop iterates up to this many times before giving up and escalating to a human agent.
 
-SYSTEM = """You are ShopAssist, the customer support agent for ShopEase, an online electronics store.
+SYSTEM  = """You are ShopAssist, the customer
+ support agent for ShopEase, an online electronics store.
 
 Rules:
 - Be concise, warm and professional.
@@ -44,6 +46,9 @@ Rules:
 - Escalate with escalate_to_human when: the tool says requires_human, a double charge or fraud is reported,
   the customer is abusive or threatens legal action, asks for a human, or the policy doesn't clearly cover the case.
 - Never ask for or repeat card numbers or passwords.
+- For order feedback, collect the order ID and a whole-number rating from 1 to 5,
+  and an optional written comment. Use the add_feedback tool to save it. Do not say feedback was saved
+  unless the tool returns success; explain any error returned by the tool.
 - After taking an action, tell the customer exactly what you did and what happens next."""
 
 # Groq uses the OpenAI-style tool format, so convert our schemas once.
@@ -52,6 +57,8 @@ GROQ_TOOLS = [
      "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
     for t in TOOL_SCHEMAS
 ]
+
+
 
 _CLIENT = None
 
@@ -72,20 +79,35 @@ def run_turn(messages, ticket_id=None):
     """Run the tool-use loop until the model gives a final text answer."""
     system = SYSTEM
     if ticket_id:
-        system += (f"\n\nThis conversation is logged as ticket {ticket_id}. The system attaches it to your "
-                   "tool calls automatically, so never ask the customer for it.")
+        system += (f"\n\nThis conversation is logged as ticket {ticket_id}. The system attaches it to your tool calls automatically, so never ask the customer for it.")
     for _ in range(MAX_STEPS):
         resp = _client().chat.completions.create(
-            model=MODEL, messages=[{"role": "system", "content": system}] + messages,
+            model=MODEL, 
+            messages=[{"role": "system", "content": system}] + messages,
+              #we add messages to the system prompt so the model sees the conversation history.
             tools=GROQ_TOOLS, tool_choice="auto", temperature=0.2)
         msg = resp.choices[0].message
+#         msg = {
+#     "role": "assistant",
+#     "content":  something returned by the model,
+#     "tool_calls": [
+#         {
+#             "id": "call_123",
+#             "type": "function",
+#             "function": {
+#                 "name": "get_order_status",
+#                 "arguments": '{"order_id": "12345"}'
+#             }
+#         }
+#     ]
+# }
         entry = {"role": "assistant", "content": msg.content or ""}
         if msg.tool_calls:
             entry["tool_calls"] = [
                 {"id": c.id, "type": "function",
                  "function": {"name": c.function.name, "arguments": c.function.arguments}}
-                for c in msg.tool_calls]
-        messages.append(entry)
+                for c in msg.tool_calls] #holds list of tool calls reqquested by the model 
+        messages.append(entry) #adding the model's response to the conversation history
         if not msg.tool_calls:
             return msg.content
         for call in msg.tool_calls:
@@ -95,7 +117,8 @@ def run_turn(messages, ticket_id=None):
                 args = {}
             out = run_tool(call.function.name, args, ticket_id)
             print(f"  [tool] {call.function.name}({json.dumps(args)}) -> {json.dumps(out)[:150]}")
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(out)})
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(out)}) 
+            #adding the tool's output to the conversation history
 
     if ticket_id:
         escalate_to_human("The agent could not finish this request.", "Agent step limit reached.",
@@ -109,7 +132,7 @@ class ChatSession:
 
     def __init__(self):
         self.messages = []
-        self.ticket_id = None
+        self.ticket_id = None #stores ticket id returned by create_ticket when the first message is sent. It is used to attach all tool calls to the ticket.
 
     def _has_open_ticket(self):
         return self.ticket_id is not None and get_ticket(self.ticket_id)["status"] == "open"
@@ -130,7 +153,7 @@ class ChatSession:
 
 
 def chat():
-    session = ChatSession()
+    session = ChatSession() #we are defining a object of Chatsession class
     print(f"ShopAssist ready (model: {MODEL}). Type 0 (or 'quit') to exit.\n")
     try:
         while (user := input("You: ").strip()).lower() not in ("0", "quit", "exit"):
@@ -246,6 +269,17 @@ def _handle_with_model(t, email):
               "Resolve it if routine; otherwise escalate. Write the reply to send to the customer.")
     return run_turn([{"role": "user", "content": prompt}], ticket_id=t["ticket_id"])
 
+def _handle_feedback(t):
+    order_context = (f"Order ID: {t['order_id']}" if t["order_id"]
+                     else "The order ID is not yet known.")
+    prompt = (f"Ticket {t['ticket_id']} is an order feedback request.\n"
+              f"{order_context}\n"
+              f"Customer message: {t['message']}\n\n"
+              "Use the add_feedback tool if the message gives a whole-number rating from 1 to 5. "
+              "Include any written comment the customer provided. Do not invent a rating. "
+              "Ask the customer for any missing order ID or valid rating and leave the ticket open. "
+              "Do not ask for details that are already provided above.")
+    return run_turn([{"role": "user", "content": prompt}], ticket_id=t["ticket_id"])
 
 def ticket_reply(ticket_id):
     """Handle one ticket and return the reply text (used by the CLI and the web UI)."""
@@ -265,6 +299,8 @@ def ticket_reply(ticket_id):
         return _handle_warranty(t, email)
     if category in ("delivery", "order_status"):
         return _handle_delivery(t, email)
+    if category == "feedback":
+        return _handle_feedback(t)
     return _handle_with_model(t, email)
 
 
@@ -273,7 +309,7 @@ def process_ticket(ticket_id):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser() #to read inputs of command line arguments
     ap.add_argument("--ticket")
     args = ap.parse_args()
     process_ticket(args.ticket) if args.ticket else chat()
