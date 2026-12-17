@@ -1,4 +1,4 @@
-sqlite3
+
 groq
 python-dotenv
 streamlit
